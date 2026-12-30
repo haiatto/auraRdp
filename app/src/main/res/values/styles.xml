@@ -1,0 +1,16 @@
+<resources>
+    <string name="probe_frame">DVC 試験　標準映像停止中　%1$d 枚受信</string>
+    <string name="quality">%1$s · %2$s bit%3$s</string>
+    <string name="saved_count">接続設定（%1$d）</string>
+    <string name="traffic_label">今回の通信量 %1$s。選択して内訳を表示</string>
+    <string name="traffic_final">切断しました。通信量 %1$s（受信 %2$s、送信 %3$s）</string>
+    <string name="vault_failure">%1$s 保存をオフにして入力してください。</string>
+    <string name="decode_ms">　·　復号 %1$.1f ms</string>
+    <string name="status">%1$s　·　%2$d × %3$d　·　%4$s　·　%5$d fps</string>
+    <style name="AppTheme" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#0A111B</item>
+        <item name="android:colorAccent">#72E3CB</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:windowNoTitle">true</item>
+    </style>
+</resources>

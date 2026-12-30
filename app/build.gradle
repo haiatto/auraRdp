@@ -1,0 +1,52 @@
+plugins {
+    id 'com.android.application' version '9.1.1'
+}
+abstract class LicenseAssets extends DefaultTask {
+    @InputFile abstract RegularFileProperty getLicenseText()
+    @OutputDirectory abstract DirectoryProperty getAssetsDir()
+
+    @TaskAction void prepare() {
+        def file = assetsDir.file('licenses/AuraRDP.txt').get().asFile
+        file.parentFile.mkdirs()
+        file.bytes = licenseText.get().asFile.bytes
+    }
+}
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    def license = tasks.register("prepare${variant.name.capitalize()}LicenseAssets", LicenseAssets) {
+        licenseText.set(rootProject.layout.projectDirectory.file('LICENSE'))
+    }
+    variant.sources.assets.addGeneratedSourceDirectory(license, { it.assetsDir })
+}
+android {
+    namespace 'dev.aurardp'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'dev.aurardp'
+        minSdk 31
+        targetSdk 36
+        versionCode 12
+        versionName '0.1.11'
+        testInstrumentationRunner 'dev.aurardp.DecoderProbe'
+        ndk { abiFilters 'arm64-v8a' }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    testOptions {
+        unitTests.includeAndroidResources = true
+        unitTests.all {
+            systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+        }
+    }
+}
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.18.1'
+}
+tasks.named('preBuild').configure {
+    doFirst {
+        if (!file('src/main/jniLibs/arm64-v8a/libaura.so').isFile())
+            throw new GradleException('Run build.ps1 to compile the RDP engine first')
+    }
+}

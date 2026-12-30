@@ -1,0 +1,9 @@
+*.sh text eol=lf
+*.py text eol=lf
+*.c text eol=lf
+gradlew text eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.jar binary
+*.png binary
+tools/dependencies.txt text eol=lf

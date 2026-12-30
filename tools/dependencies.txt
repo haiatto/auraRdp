@@ -1,0 +1,7 @@
+9434C15D96864F2E5693750BF87093C1FBA29F89476D4BB61A5702D5955938F8 freerdp.tar.gz https://codeload.github.com/FreeRDP/FreeRDP/tar.gz/refs/tags/3.35.0
+809C73022DFBDA5DC7C6C6908CB838D59CBBACE61C02F4E6B5CBF0B3C456CA03 openssl.tar.gz https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz
+7FA616E3046EDFA7A28A32D5F9EACFD23F92900FE1F8CCD988C1662F30454562 cjson.tar.gz https://codeload.github.com/DaveGamble/cJSON/tar.gz/refs/tags/v1.7.19
+2DADD117A27919DB41B84DFF1EC7E3347FAE8E09CFBB868505F2FF44287B57BF uri.tar.gz https://codeload.github.com/uriparser/uriparser/tar.gz/refs/tags/uriparser-1.0.2
+630615D8E98AC33EBA7FBE472626DFF5C899C85AF3C024585AE109166A6909D0 cmake.tar.gz https://github.com/Kitware/CMake/releases/download/v3.31.8/cmake-3.31.8-linux-x86_64.tar.gz
+6F98805688D19672BD699FBBFA2C2CF0FC054AC3DF1F0E6A47664D963D530255 ninja.zip https://github.com/ninja-build/ninja/releases/download/v1.12.1/ninja-linux.zip
+59C2F6DC96743B5DAF5D1626684640B20A6BD2B1D85B13156B90333741BAD5CC ndk.zip https://dl.google.com/android/repository/android-ndk-r27c-linux.zip
