@@ -39,7 +39,6 @@ final class StreamView extends TextureView implements TextureView.SurfaceTexture
     }
     private final ArrayBlockingQueue<Packet> queue=new ArrayBlockingQueue<>(6);
     private final Session session;
-    private final View stop;
     private volatile int shown;
     private volatile long lastShown;
     private volatile boolean closed,visible;
@@ -48,10 +47,11 @@ final class StreamView extends TextureView implements TextureView.SurfaceTexture
     private boolean needKey=true;
     private int dropped;
     private final java.util.concurrent.atomic.AtomicInteger decodedTotal=new java.util.concurrent.atomic.AtomicInteger();
-    StreamView(Context context, Session session,View stop) {
+    int decodedFrames() { return decodedTotal.get(); }
+    boolean showingVideo() { return visible && !closed; }
+    StreamView(Context context, Session session) {
         super(context);
         this.session=session;
-        this.stop=stop;
         setOpaque(false);
         setAlpha(0.001f);
         setFocusable(false);
@@ -77,7 +77,6 @@ final class StreamView extends TextureView implements TextureView.SurfaceTexture
             setAlpha(active ? 1f : 0.001f);
             if(layer!=null) layer.invalidate();
             Log.i("AuraStream",active ? (tiles==null ? "video full" : "video tiles") : "standard RDP");
-            stop.setVisibility(active ? VISIBLE : GONE);
         });
     }
     private static MediaCodec open(Packet packet,Surface surface) throws Exception {

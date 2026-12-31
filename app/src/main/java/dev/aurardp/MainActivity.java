@@ -39,9 +39,11 @@ public final class MainActivity extends Activity implements Session.Listener {
     private String loadedName="";
     private Button profiles;
     private PcDiscovery discovery;
+    private AlertDialog pcDialog;
     private TextView hint,status;
-    private CheckBox audio,jis,microsoft,remember,probeOptIn;
+    private CheckBox audio,jis,microsoft,remember,gpuStream;
     private View probePanel;
+    private boolean streamActive;
     private int lastProbe;
     private final byte[] probeBytes=new byte[48*30];
     private final int[] probeColors=new int[48*30];
@@ -92,8 +94,7 @@ public final class MainActivity extends Activity implements Session.Listener {
         if (state==null && TrialReconnect.requested(this,host.getText().toString().trim())
                 && "3389".equals(port.getText().toString()) && remember.isChecked()
                 && passwords.has(activeId) && password.length()==0) {
-            probeOptIn.setChecked(true);
-            begin();
+            begin(true);
         }
     }
     private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
@@ -232,6 +233,9 @@ public final class MainActivity extends Activity implements Session.Listener {
         mode.setEnabled(depth==32);
         mode.setText(depth==32 ? VIDEO[video] : "従来の RDP · AVC なし");
         mode.setAlpha(depth==32 ? 1f : .65f);
+        if (depth!=32) gpuStream.setChecked(false);
+        gpuStream.setEnabled(depth==32);
+        gpuStream.setText(depth==32 ? "GPU 映像転送（実験機能）" : "GPU 映像転送（実験機能・32 bit が必要）");
     }
     private RadioGroup choices(String[] labels,int selected) {
         RadioGroup group=new RadioGroup(this);
@@ -352,6 +356,7 @@ public final class MainActivity extends Activity implements Session.Listener {
         user=field(card,"ユーザー名","ユーザー名 または ドメイン\\ユーザー名",prefs.getString("user",""),plain);
         microsoft=toggle("Microsoft アカウントで接続",prefs.getBoolean("microsoft",false));
         microsoft.setOnCheckedChangeListener((button,checked)->{
+            if (gpuStream!=null) gpuStream.setChecked(false);
             user.setError(null);
             updateAccountHint();
             refreshSaved();
@@ -377,7 +382,10 @@ public final class MainActivity extends Activity implements Session.Listener {
         android.text.TextWatcher changed=new android.text.TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s,int start,int count,int after) {}
             @Override public void onTextChanged(CharSequence s,int start,int before,int count) {}
-            @Override public void afterTextChanged(android.text.Editable text) { refreshSaved(); }
+            @Override public void afterTextChanged(android.text.Editable text) {
+                if (gpuStream!=null) gpuStream.setChecked(false);
+                refreshSaved();
+            }
         };
         host.addTextChangedListener(changed);
         user.addTextChangedListener(changed);
@@ -397,6 +405,8 @@ public final class MainActivity extends Activity implements Session.Listener {
         LinearLayout quality=stack(true);
         dpi=button(scaleLabel(),false,this::chooseScale);
         connection=button("",false,this::chooseQuality);
+        gpuStream=toggle("",prefs.getBoolean("gpuStream",false));
+        gpuStream.setSaveEnabled(false);
         updateQuality();
         item(quality,dpi,0,0); item(quality,connection,0,10);
         add(card,quality,8);
@@ -405,9 +415,8 @@ public final class MainActivity extends Activity implements Session.Listener {
         audio=toggle("音声を再生",prefs.getBoolean("audio",true));
         item(toggles,jis,0,0); item(toggles,audio,0,10);
         add(card,toggles,5);
-        probeOptIn=toggle("今回のみ DVC 全画面試験を許可（帯域制御は最長 5 分、標準映像の停止は最長 13 秒）",false);
-        probeOptIn.setSaveEnabled(false);
-        add(card,probeOptIn,0);
+        add(card,gpuStream,0);
+        add(card,label("接続後、Windows の Aura RDP Companion で開始します。動く部分を H.264 で送り、静止部分は標準 RDP で表示します。",14,MUTED),0);
         connect=button("接続する",true,this::begin);
         connect.setTextSize(17); connect.setMinHeight(dp(54));
         add(card,connect,8);
@@ -435,21 +444,53 @@ public final class MainActivity extends Activity implements Session.Listener {
     }
     private void suggestPcs() {
         var candidates=book.suggestions();
+        int saved=candidates.size();
+        var vpn=TailscaleCandidates.current(this);
+        if(vpn!=null) for(var ip:vpn.addresses) {
+            var pc=new ConnectionBook.Pc("",ip.getHostAddress(),3389);
+            if(candidates.stream().noneMatch(item->item.key().equals(pc.key()))) candidates.add(pc);
+        }
+        var rows=new ArrayAdapter<String>(this,android.R.layout.simple_list_item_1);
+        Runnable refresh=()->{
+            rows.setNotifyOnChange(false);
+            rows.clear();
+            for(int i=0;i<candidates.size();i++)
+                rows.add((i<saved ? "" : "Tailscale  ·  ")+candidates.get(i));
+            rows.notifyDataSetChanged();
+        };
+        refresh.run();
         var dialog=new AlertDialog.Builder(this).setTitle("PC 候補")
                 .setNegativeButton("閉じる",null)
                 .setPositiveButton("LAN で検索",(d,i)->{
                     discovery=new PcDiscovery(this,this::selectPc);
                     discovery.start();
                 });
-        if (candidates.isEmpty()) dialog.setMessage("保存した設定と接続履歴がここに表示されます。LAN では RDP サービスを公開している PC を検索します。");
-        else dialog.setItems(candidates.stream().map(Object::toString).toArray(String[]::new),
-                    (d,i)->selectPc(candidates.get(i)))
-                .setNeutralButton("履歴を消去",(d,i)->new AlertDialog.Builder(this)
+        if (candidates.isEmpty()) dialog.setMessage(vpn!=null ?
+                "Tailscale の個別の端末情報がありません。PC 名または IP を入力してください。" :
+                "保存した設定と接続履歴がここに表示されます。LAN では RDP サービスを公開している PC を検索します。");
+        else dialog.setAdapter(rows,(d,i)->selectPc(candidates.get(i)));
+        if (saved>0) dialog.setNeutralButton("履歴を消去",(d,i)->new AlertDialog.Builder(this)
                     .setTitle("PC 候補の履歴を消去しますか？")
                     .setMessage("保存した設定とパスワードは残ります。")
                     .setNegativeButton("キャンセル",null)
                     .setPositiveButton("消去",(a,b)->{ book.clearRecent(); refreshBook(); }).show());
-        dialog.show();
+        if(candidates.size()>saved) dialog.setTitle("PC 候補  ·  Tailscale は RDP 未確認");
+        AlertDialog shown=dialog.create();
+        pcDialog=shown;
+        shown.setOnDismissListener(d->{
+            if(vpn!=null) vpn.stop();
+            if(pcDialog==shown) pcDialog=null;
+        });
+        shown.show();
+        if(vpn!=null && candidates.size()>saved) vpn.resolve((address,name)->runOnUiThread(()->{
+            if(!shown.isShowing() || pcDialog!=shown) return;
+            for(int i=saved;i<candidates.size();i++) {
+                if(!candidates.get(i).host().equals(address)) continue;
+                candidates.set(i,new ConnectionBook.Pc(name,address,3389));
+                refresh.run();
+                break;
+            }
+        }));
     }
     private void chooseProfile() {
         var saved=book.profiles();
@@ -475,6 +516,7 @@ public final class MainActivity extends Activity implements Session.Listener {
                 jis.setChecked(p.jis()); audio.setChecked(p.audio());
                 automatic=p.automatic(); resolution=p.size(); scale=p.scale();
                 video=p.video(); network=p.network(); depth=p.depth(); effects=p.effects(); persistent=p.cache();
+                gpuStream.setChecked(p.gpuStream());
                 size.setText(dimensions()); dpi.setText(scaleLabel());
                 updateQuality(); refreshSaved();
                 password.requestFocus();
@@ -502,7 +544,7 @@ public final class MainActivity extends Activity implements Session.Listener {
         if (address.isEmpty() || address.matches(".*[\\s/\\\\].*")) { host.setError("PC 名または IP アドレスを入力"); return; }
         if (number<1 || number>65535) { port.setError("1〜65535"); return; }
         var entry=new ConnectionBook.Profile(address,number,user.getText().toString().trim(),microsoft.isChecked(),
-                jis.isChecked(),audio.isChecked(),automatic,resolution,scale,video,network,depth,effects,persistent);
+                jis.isChecked(),audio.isChecked(),automatic,resolution,scale,video,network,depth,effects,persistent,gpuStream.isChecked());
         LinearLayout form=stack(false);
         form.setPadding(dp(22),0,dp(22),dp(12));
         EditText name=field(form,"設定名","自宅の PC",loadedName.isEmpty() ? address : loadedName,InputType.TYPE_CLASS_TEXT);
@@ -576,7 +618,8 @@ public final class MainActivity extends Activity implements Session.Listener {
         }).show();
     }
 
-    private void begin() {
+    private void begin() { begin(false); }
+    private void begin(boolean diagnostic) {
         if (session!=null) return;
         String address=host.getText().toString().trim();
         String loginName=user.getText().toString().trim();
@@ -602,10 +645,10 @@ public final class MainActivity extends Activity implements Session.Listener {
                 video,jis.isChecked(),audio.isChecked(),network,depth,effects,scale,
                 persistent && depth==32 ? new BitmapStore(getCacheDir()) : null);
         session=new Session(o,this);
-        session.testDvc=probeOptIn.isChecked();
-        probeOptIn.setChecked(false);
+        session.gpuStream=depth==32 && (diagnostic || gpuStream.isChecked());
         prefs.edit().putString("host",address).putString("user",loginName).putString("port",""+number)
              .putBoolean("microsoft",microsoft.isChecked())
+             .putBoolean("gpuStream",gpuStream.isChecked())
              .putBoolean("jis",o.jis()).putBoolean("audio",o.audio()).putInt("size",resolution).putInt("video",video)
              .putBoolean("automatic",automatic).putInt("dpi",scale).putInt("network",network)
              .putInt("depth",depth).putInt("effects",effects).putBoolean("cache",persistent).apply();
@@ -655,7 +698,6 @@ public final class MainActivity extends Activity implements Session.Listener {
         desktop=new DesktopView(this,session.options,session,session::display);
         desktop.rightCtrlAsWin=prefs.getBoolean("rightCtrlWin",false);
         surface.addView(desktop,new FrameLayout.LayoutParams(MATCH,MATCH,Gravity.CENTER));
-        if (session.testDvc) attachProbe(surface);
         FrameLayout handle=new FrameLayout(this);
         handle.setBackground(new RippleDrawable(ColorStateList.valueOf(0x5572e3cb),
                 box(0xcc101c2a,12,LINE),null));
@@ -685,6 +727,7 @@ public final class MainActivity extends Activity implements Session.Listener {
         tools.setPadding(dp(8),dp(6),dp(8),dp(6));
         scroll.addView(tools);
         add(column,scroll,0);
+        if (session.gpuStream) attachStream(surface,tools);
         capture=button("マウス固定",false,()->{
             if (!ready) return;
             desktop.requestFocus();
@@ -724,12 +767,14 @@ public final class MainActivity extends Activity implements Session.Listener {
         sampleTime=SystemClock.elapsedRealtime();
         root.postDelayed(poll,150);
     }
-    private void attachProbe(FrameLayout parent) {
-        Button stopStream=button("DVC 映像を中止",false,()->{
+    private void attachStream(FrameLayout parent,LinearLayout tools) {
+        streamActive=false;
+        Button stopStream=button("GPU 転送を停止",false,()->{
             if(session!=null) session.probeFrame(null,true);
+            desktop.requestFocus();
         });
         stopStream.setVisibility(View.GONE);
-        StreamView stream=new StreamView(this,session,stopStream);
+        StreamView stream=new StreamView(this,session);
         session.video=stream;
         FrameLayout overlay=stream.overlay();
         parent.addView(overlay,new FrameLayout.LayoutParams(MATCH,MATCH,Gravity.CENTER));
@@ -739,7 +784,7 @@ public final class MainActivity extends Activity implements Session.Listener {
                 params.width=r-l; params.height=b-t; overlay.setLayoutParams(params);
             }
         });
-        parent.addView(stopStream,new FrameLayout.LayoutParams(WRAP,WRAP,Gravity.TOP|Gravity.END));
+        item(tools,stopStream,WRAP,8);
         LinearLayout panel=stack(false);
         probePanel=panel;
         lastProbe=0;
@@ -760,6 +805,8 @@ public final class MainActivity extends Activity implements Session.Listener {
             @Override public void run() {
                 if (session==null || probePanel!=panel) return;
                 int frame=session.probeFrame(probeBytes,false);
+                streamActive=frame<0;
+                stopStream.setVisibility(streamActive ? View.VISIBLE : View.GONE);
                 if (frame>0 && frame!=lastProbe) {
                     for(int i=0;i<probeBytes.length;i++)
                         probeColors[i]=0xff000000 | ((probeBytes[i]&255)*0x010101);
@@ -803,9 +850,12 @@ public final class MainActivity extends Activity implements Session.Listener {
             "\n表示領域　"+viewport.getWidth()+" × "+viewport.getHeight()+
             "\n映像形式　"+codecLabel()+
             "\n画像の再利用　"+(stats[11]!=0 ? "次回も利用" : session.options.cache()==null ? "接続中のみ" : "永続キャッシュを利用できません")+
-            "\nH.264 復号成功数\nハードウェア　"+stats[7]+" 枚\nソフトウェア　"+stats[8]+
+            (session.video==null ? "" : "\nGPU 映像転送　"+(!streamActive ? "開始待ち" :
+                session.video.showingVideo() ? "動画を表示中" : "標準 RDP で表示中")+
+                "\nCompanion の H.264 ハードウェア復号　"+session.video.decodedFrames()+" 枚")+
+            "\n標準 RDP の H.264 復号成功数\nハードウェア　"+stats[7]+" 枚\nソフトウェア　"+stats[8]+
             " 枚\n種別不明　"+stats[9]+" 枚"+
-            (stats[7]+stats[8]+stats[9]==0 ? "\nこの接続で H.264 の復号実績はまだありません。" :
+            (stats[7]+stats[8]+stats[9]==0 ? "\n標準 RDP での H.264 復号実績はまだありません。" :
                 "\n直近の復号器　"+session.decoders.label(stats[5]))+
             "\n\n物理 Win キー受信　押下 "+desktop.winDown+" 回 / 解放 "+desktop.winUp+" 回"+
             "\n接続開始からの累計です。1 MB は 100 万バイトです。");
@@ -967,6 +1017,7 @@ public final class MainActivity extends Activity implements Session.Listener {
     }
     @Override protected void onStop() {
         if (session!=null) session.hide(true);
+        if (pcDialog!=null) pcDialog.dismiss();
         if (discovery!=null) { discovery.stop(); discovery=null; }
         super.onStop();
     }

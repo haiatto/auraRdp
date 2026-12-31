@@ -17,6 +17,6 @@ if (!(Test-Path -LiteralPath $zig)) {
 }
 Get-StreamDependency 'https://raw.githubusercontent.com/FFmpeg/nv-codec-headers/n13.0.19.0/include/ffnvcodec/nvEncodeAPI.h' "$dir\nvEncodeAPI.h" '4FE4094541EF0F8A13249D97A8692DC5F835A6E9DD42EEADB3E2F7321D54DC7E'
 $env:ZIG_GLOBAL_CACHE_DIR="$dir\zig-cache"
-& $zig cc -target x86_64-windows-gnu -std=c11 -O2 -Wall -shared "$PSScriptRoot\ScaleEncode.c" "-I$dir" -ld3d11 -ld3dcompiler_47 -ldxgi -o "$dir\AuraRegion.dll"
+& $zig cc -target x86_64-windows-gnu -std=c11 -O2 -s -Wall -shared "$PSScriptRoot\ScaleEncode.c" "-I$dir" -ld3d11 -ld3dcompiler_47 -ldxgi -o "$dir\AuraRegion.dll"
 if ($LASTEXITCODE) {throw "Stream build failed"}
 Copy-Item -LiteralPath "$root\LICENSE" -Destination "$dir\LICENSE.AuraRDP.txt"

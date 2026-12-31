@@ -20,18 +20,20 @@ final class ConnectionBook {
         }
     }
     record Profile(String host,int port,String user,boolean microsoft,boolean jis,boolean audio,
-                   boolean automatic,int size,int scale,int video,int network,int depth,int effects,boolean cache) {
+                   boolean automatic,int size,int scale,int video,int network,int depth,int effects,boolean cache,
+                   boolean gpuStream) {
+        Profile { gpuStream=depth==32 && gpuStream; }
         private JSONObject json() throws JSONException {
             return new JSONObject().put("host",host).put("port",port).put("user",user)
                     .put("ms",microsoft).put("jis",jis).put("audio",audio).put("auto",automatic)
                     .put("size",size).put("scale",scale).put("video",video).put("network",network)
-                    .put("depth",depth).put("effects",effects).put("cache",cache);
+                    .put("depth",depth).put("effects",effects).put("cache",cache).put("gpuStream",gpuStream);
         }
         private static Profile read(JSONObject j) throws JSONException {
             return new Profile(j.getString("host"),j.getInt("port"),j.getString("user"),
                     j.getBoolean("ms"),j.getBoolean("jis"),j.getBoolean("audio"),j.getBoolean("auto"),
                     j.getInt("size"),j.getInt("scale"),j.getInt("video"),j.getInt("network"),
-                    j.getInt("depth"),j.getInt("effects"),j.optBoolean("cache",false));
+                    j.getInt("depth"),j.getInt("effects"),j.optBoolean("cache",false),j.optBoolean("gpuStream",false));
         }
     }
     private final SharedPreferences store;

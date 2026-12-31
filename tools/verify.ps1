@@ -1,6 +1,7 @@
+param([string]$ApkPath)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$apk = Join-Path $root 'app/build/outputs/apk/debug/app-debug.apk'
+$apk = if ($ApkPath) { (Resolve-Path -LiteralPath $ApkPath).Path } else { Join-Path $root 'app/build/outputs/apk/debug/app-debug.apk' }
 $buildTools = Join-Path $env:ANDROID_HOME 'build-tools/36.0.0'
 $llvm = Join-Path $env:ANDROID_NDK_HOME 'toolchains/llvm/prebuilt/windows-x86_64/bin'
 & "$buildTools/apksigner.bat" verify --verbose $apk

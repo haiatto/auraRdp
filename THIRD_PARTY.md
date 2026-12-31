@@ -25,5 +25,7 @@ FreeRDP にはビルド時に次の変更を適用します。
 
 ## Windows 側とテスト
 
+- [Aura RDP Companion](Windows/) の EXE には GPU ライブラリと、Aura RDP および NVIDIA ヘッダーのライセンス文を埋め込んでいます。画面上部の「ライセンス」から確認できます。
+
 - [Windows のビルド](tools/windows/BuildStream.ps1) は MIT 条件の [NVIDIA nvEncodeAPI.h](https://github.com/FFmpeg/nv-codec-headers/blob/n13.0.19.0/include/ffnvcodec/nvEncodeAPI.h) を取得します。ヘッダーの許諾はヘッダー自体に限られます。生成する `AuraRegion.dll` には Aura RDP の `LICENSE.AuraRDP.txt` を添付してください。
 - [ループバック試験](tools/loopback/build.sh) は FreeRDP のサンプルサーバーをローカル接続に限定し、試験用認証、映像、画面サイズ変更、仮想チャネルの処理を加えます。[OpenH264 2.6.0](https://github.com/cisco/openh264/blob/v2.6.0/LICENSE)（BSD-2-Clause）は Linux 側の試験専用です。Android アプリには含めていません。

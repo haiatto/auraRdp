@@ -58,7 +58,22 @@ public sealed partial class AuraDvcProbe {
     GpuProbe windowTiming;
     const uint Video=5, Stats=6, Pace=7, Meter=8;
     int ackMs;
-    bool interactive,adaptive,classic,fixedScale;
+    bool interactive,adaptive,classic,fixedScale,continuous;
+    const uint ContinuousCap=0x400u;
+    static uint PaceOptions(int interval,bool hybrid,bool unlimited,uint capabilities) {
+        if(unlimited && (!hybrid || (capabilities&ContinuousCap)==0))
+            throw new InvalidOperationException("この Aura RDP は連続転送に未対応です。Aura 側を更新するか、自動停止時間を指定してください。");
+        return (uint)interval | (hybrid ? 0x80000000u : 0u) | (unlimited ? 0x40000000u : 0u);
+    }
+    static long GraphicsDelta(uint[] first,uint[] last) {
+        if((first[3]&ContinuousCap)==0) return unchecked(last[4]-first[4]);
+        return (((long)last[6]<<32) | last[4])-(((long)first[6]<<32) | first[4]);
+    }
+    static bool Running(int duration,long elapsed) { return duration==0 || elapsed<duration; }
+    internal static Action<long,uint,int> Progress=null;
+    internal static bool StopRequested;
+    internal static long VideoBytes,GraphicsBytes;
+    internal static uint DecodedFrames;
     int returns;
     void EndMotion() {
         byte[] idle=new byte[12];
@@ -72,7 +87,8 @@ public sealed partial class AuraDvcProbe {
         Refresh();
     }
     void BeginPace() {
-        var ack=Request(Pace,BitConverter.GetBytes((uint)ackMs | (adaptive ? 0x80000000u : 0u)));
+        uint options=PaceOptions(ackMs,adaptive,continuous,continuous ? Request(Meter)[3] : 0u);
+        var ack=Request(Pace,BitConverter.GetBytes(options));
         for(int i=0;i<20 && ack[3]==0;i++) { Delay(50); ack=Request(Ping); }
         if(ack[3]==0 || Request(Meter)[8]!=(adaptive ? 6u : 1u))
             throw new Exception("ACK pacing unavailable. Use Aura 0.1.9+ and 32-bit RDPGFX.");
@@ -111,7 +127,7 @@ public sealed partial class AuraDvcProbe {
             throw new InvalidOperationException("Aura の動画復号が停止しました（"+stages[ack[8]-20]+"、"+ack[8]+"）。\n標準表示に戻しました。もう一度「転送を開始」を押すと、この接続では切り出しを使わずに再試行します。");
         }
         if(ack[8]==2) throw new InvalidOperationException("Aura の動画復号が停止しました。0.1.10 では再接続が必要です。");
-        if(ack[8]==99) throw new InvalidOperationException("Aura 側で中止しました。再度試すには DVC を許可して接続し直してください。");
+        if(ack[8]==99) throw new OperationCanceledException("Aura 側で転送を停止しました。");
         if(ack[8]!=0 || (ack[3]!=0)!=paused)
             throw new Exception("Client stopped or lost graphics. Status "+ack[8]);
         return ack;
@@ -142,9 +158,13 @@ public sealed partial class AuraDvcProbe {
         int sentAtRequest=0,recoveries=0;
         uint lastRx=a[4],lastDecoded=a[5];
         double firstStamp=-1;
-        int[] cadence=new int[duration/1000+1];
-        while(watch.ElapsedMilliseconds<duration) {
+        int[] cadence=continuous ? null : new int[duration/1000+1];
+        while(Running(duration,watch.ElapsedMilliseconds)) {
             Application.DoEvents();
+            if(interactive && paused && (abort || StopRequested)) {
+                abort=false;
+                break;
+            }
             if(abort || IsDisposed || !Visible || time.ElapsedMilliseconds>trialTimeout)
                 throw new OperationCanceledException("Trial cancelled");
             double now=watch.Elapsed.TotalMilliseconds;
@@ -152,12 +172,13 @@ public sealed partial class AuraDvcProbe {
             // Keep our own status badge from becoming a second distant motion region.
             if(now>=nextDraw && !(interactive && paused && enc.Optimized && enc.Tracking)) {
                 bool still=adaptive && scroll && (int)(now/1000)%5>=3;
-                draws++; if(!still) pattern++;
-                if(interactive) liveLabel=paused ? String.Format("{0}  |  {1}s  |  STOP",
+                draws++; if(!still && !continuous) pattern++;
+                if(continuous) liveLabel="GPU   |   STOP";
+                else if(interactive) liveLabel=paused ? String.Format("{0}  |  {1}s  |  STOP",
                     enc.Optimized ? "AUTO" : adaptive && !enc.Active ? "RDP" : "AVC "+(enc.Width==enc.RegionWidth ? 100 : scalePercent)+"%",
                     (int)Math.Ceiling((duration-now)/1000)) : "Aura   |   Standard RDP";
                 Refresh();
-                nextDraw=Math.Max(nextDraw+(interactive ? 400 : 1000.0/(ackMs>0 ? 60 : rate)),now+2);
+                nextDraw=continuous ? double.PositiveInfinity : Math.Max(nextDraw+(interactive ? 400 : 1000.0/(ackMs>0 ? 60 : rate)),now+2);
             }
             // Poll WTS on the same thread. Continue capture during the round trip.
             if(now>=nextStatus && pendingAt<0) {
@@ -177,6 +198,8 @@ public sealed partial class AuraDvcProbe {
                         recoveries++;
                     }
                     lastRx=live[4]; lastDecoded=live[5];
+                    if(interactive && paused && Progress!=null)
+                        Progress(bytes,live[5]-a[5],continuous ? (int)(now/1000) : (int)Math.Ceiling((duration-now)/1000));
                     pendingAt=-1;
                     nextStatus=watch.ElapsedMilliseconds+statusPeriod;
                 } else if(now-pendingAt>1500) throw new Exception("DVC status timeout");
@@ -191,14 +214,14 @@ public sealed partial class AuraDvcProbe {
             }
             if(gpu.Next(enc,seq,key,nextEncode,out stamp,out length,out ms)) {
                 frames++;
-                if(prev!=0) intervals.Add((stamp-prev)/10000.0);
+                if(!continuous && prev!=0) intervals.Add((stamp-prev)/10000.0);
                 prev=stamp;
                 if(length!=0) {
                     double t=watch.Elapsed.TotalMilliseconds;
                     SendVideo(enc,length,enc.Key);
                     writeMs+=watch.Elapsed.TotalMilliseconds-t;
                     seq++; encoded++; bytes+=length; encodeMs+=ms;
-                    cadence[Math.Min(cadence.Length-1,(int)(t/1000))]++;
+                    if(cadence!=null) cadence[Math.Min(cadence.Length-1,(int)(t/1000))]++;
                     forceIdr=false;
                     // Use a fixed clock. Allow one frame of jitter without building
                     // a backlog on a static desktop. Never synthesize extra frames.
@@ -209,7 +232,7 @@ public sealed partial class AuraDvcProbe {
                 }
             } else Thread.Sleep(1);
         }
-        double sec=watch.Elapsed.TotalSeconds;
+        double sec=Math.Max(0.001,watch.Elapsed.TotalSeconds);
         if(pendingAt>=0) ValidateStats(ReadReply(Stats,1600),paused);
         if(windowTiming!=null) {
             windowIntervals.Sort();
@@ -219,7 +242,8 @@ public sealed partial class AuraDvcProbe {
         double gfxMbps=0;
         if(m0!=null) {
             var m=Request(Meter);
-            uint gfx=unchecked(m[4]-m0[4]);
+            long gfx=GraphicsDelta(m0,m);
+            if(interactive && paused) GraphicsBytes=gfx;
             gfxMbps=gfx*8e-6/sec;
             Console.WriteLine("RDPGFX bytes={0} Mbps={1:F3} sentACK={2} held={3} pacing={4} combinedMbps={5:F3}",
                 gfx,gfx*8e-6/sec,m[5]-m0[5],m[7],m[8],(bytes+gfx)*8e-6/sec);
@@ -236,6 +260,7 @@ public sealed partial class AuraDvcProbe {
         }
         Delay(220);
         uint[] b=Counters(paused);
+        if(interactive && paused) { VideoBytes=bytes; DecodedFrames=b[5]-a[5]; }
         intervals.Sort();
         Console.WriteLine("{0}: sec={1:F3} draws={2} polls={3} WGC={4} fps={5:F1} medianMs={6:F2} normalGfx={7}",
             label,sec,draws,polls,frames,frames/sec,intervals.Count==0 ? 0 : intervals[intervals.Count/2],b[6]-a[6]);
@@ -244,7 +269,7 @@ public sealed partial class AuraDvcProbe {
                 encoded,bytes,bytes*8e-6/sec,encodeMs/Math.Max(1,encoded),writeMs/Math.Max(1,encoded),
                 b[4]-a[4],b[5]-a[5],b[7]-a[7],seq,b[4]-initial[4],b[5]-initial[5],b[7]-initial[7]);
             Console.WriteLine("fps encoded={0:F2} decoded={1:F2} textureUpdates={2:F2} frames/s={3}",
-                encoded/sec,(b[5]-a[5])/sec,(b[7]-a[7])/sec,String.Join(",",Array.ConvertAll(cadence,i=>i.ToString()),0,duration/1000));
+                encoded/sec,(b[5]-a[5])/sec,(b[7]-a[7])/sec,cadence==null ? "live" : String.Join(",",Array.ConvertAll(cadence,i=>i.ToString()),0,duration/1000));
             if(interactive && paused && adaptive)
                 lastResult=String.Format("動画 {0} 枚   /   切り出し {1} 枚   /   等倍 {2} 枚\n標準映像 {3:F3} Mbps   /   H.264 {4:F3} Mbps",b[5]-a[5],enc.CroppedFrames,enc.NativeFrames,gfxMbps,bytes*8e-6/sec);
             else if(interactive && paused)
@@ -254,8 +279,8 @@ public sealed partial class AuraDvcProbe {
                     (encoded>0 && (b[5]<=a[5] || b[7]<=a[7])))
                 throw new Exception("Hardware presentation not confirmed");
         }
-        if(frames<1 || (paused && ackMs==0 && b[6]!=a[6])) throw new Exception("Unexpected WGC or standard graphics state");
-        if(ackMs>0 && !paused && b[6]==a[6]) throw new Exception("Standard RDPGFX not updating");
+        if((!interactive && frames<1) || (paused && ackMs==0 && b[6]!=a[6])) throw new Exception("Unexpected WGC or standard graphics state");
+        if(!interactive && ackMs>0 && !paused && b[6]==a[6]) throw new Exception("Standard RDPGFX not updating");
     }
     uint[] initial;
     int scalePercent;
@@ -287,7 +312,8 @@ public sealed partial class AuraDvcProbe {
         rate=fps;
         scalePercent=percent;
         int baselineSeconds=scroll ? seconds : Math.Min(seconds,7);
-        trialTimeout=(seconds+baselineSeconds)*1000+25000;
+        continuous=seconds==0;
+        trialTimeout=continuous ? long.MaxValue : (seconds+baselineSeconds)*1000L+25000;
         initial=Counters(false);
         if(Screen.AllScreens.Length!=1) throw new Exception("Use a single RDP display");
         StartPosition=FormStartPosition.Manual;
@@ -295,6 +321,7 @@ public sealed partial class AuraDvcProbe {
         Location=new Point(work.Left+12,work.Top+12);
         if(scroll) MakeScroll(work);
         if(interactive) {
+            Text="Aura RDP Companion";
             liveLabel="Aura   |   Starting";
             MouseClick+=(o,e)=>{abort=true;};
             ClientSize=new Size(180,26);
@@ -328,17 +355,23 @@ public sealed partial class AuraDvcProbe {
             Switch(false);
             Console.WriteLine("Standard RDP output enabled");
         }
-        Stage("restored",1800,false,null);
+        if(!interactive) Stage("restored",1800,false,null);
         Console.WriteLine(enc==null ? "PASS capture timing" : "PASS full desktop NVENC + DVC + MediaCodec");
     }
     public static void RunDesktop(bool timing,int scale,int fps,int kbps,int seconds,bool compareWindow,int interval,bool live,bool scrollTest,bool hybrid,bool baseline=false,bool fixedPixels=false) {
+        if(seconds<0 || seconds>300 || (seconds==0 && (!live || !hybrid || timing || scrollTest || interval<100)))
+            throw new ArgumentOutOfRangeException("seconds");
         if(!Remote()) throw new Exception("Interactive Windows RDP session required");
+        StopRequested=false;
+        VideoBytes=GraphicsBytes=0; DecodedFrames=0; lastResult="";
         IntPtr old=SetThreadDpiAwarenessContext(new IntPtr(-4));
-        int id=Process.GetCurrentProcess().SessionId;
-        IntPtr ch=WTSVirtualChannelOpenEx(id,"AuraProbe1",1);
-        if(ch==IntPtr.Zero || ch==new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
-        bool timer=timeBeginPeriod(1)==0;
+        IntPtr ch=IntPtr.Zero;
+        bool timer=false;
         try {
+            using(var process=Process.GetCurrentProcess())
+                ch=WTSVirtualChannelOpenEx(process.SessionId,"AuraProbe1",1);
+            if(ch==IntPtr.Zero || ch==new IntPtr(-1)) throw new Win32Exception(Marshal.GetLastWin32Error());
+            timer=timeBeginPeriod(1)==0;
             using(var f=new AuraDvcProbe(ch)) using(var enc=timing ? null : new NvStream()) using(f.gpu)
             using(var window=timing && compareWindow ? new GpuProbe() : null) {
                 f.ackMs=interval;
@@ -351,8 +384,8 @@ public sealed partial class AuraDvcProbe {
             }
         } finally {
             if(timer) timeEndPeriod(1);
-            WTSVirtualChannelClose(ch);
-            SetThreadDpiAwarenessContext(old);
+            if(ch!=IntPtr.Zero && ch!=new IntPtr(-1)) WTSVirtualChannelClose(ch);
+            if(old!=IntPtr.Zero) SetThreadDpiAwarenessContext(old);
         }
     }
 }

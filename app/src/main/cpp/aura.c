@@ -54,7 +54,8 @@ typedef struct {
     RDPGFX_FRAME_ACKNOWLEDGE_PDU held[128];
     unsigned heldCount;
     UINT64 nextAck;
-    atomic_uint gfxBytes,ackSent,ackPeriod;
+    atomic_uint_fast64_t gfxBytes;
+    atomic_uint ackSent,ackPeriod;
     atomic_bool pacing,adaptive,bypass;
     atomic_uint_fast64_t idleAt;
     atomic_bool probeActive,probeCancelled,disableCrop;
@@ -556,7 +557,7 @@ jstring JNI(runSession)(JNIEnv* env, jobject obj, jlong handle, jstring host, ji
         const char* name=PROBE_NAME;
         if (freerdp_register_addin_provider(probeProvider,0)!=0 ||
             !freerdp_client_add_dynamic_channel(cfg,1,&name))
-            return (*env)->NewStringUTF(env,"DVC probe init failed");
+            return (*env)->NewStringUTF(env,"GPU video channel initialization failed");
         s->probeEnabled=TRUE;
     }
     freerdp_performance_flags_make(cfg);

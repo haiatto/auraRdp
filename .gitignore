@@ -3,6 +3,9 @@
 .idea/
 local.properties
 build/
+/Windows/AuraRDP-Companion.exe
+/Windows/AuraRDP-Companion-*.exe
+/Windows/companion-preview.png
 *.jks
 *.keystore
 *.p12

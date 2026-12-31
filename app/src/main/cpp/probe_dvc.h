@@ -1,10 +1,11 @@
-// Test-only DVC, negotiated for a single opt-in login. Packets are little endian:
+// Opt-in GPU stream and legacy diagnostics share a little-endian DVC:
 // AR01, operation, sequence, then 48x30 grayscale bytes for FRAME only.
 // Replies contain counters and a checksum, never desktop pixels or user input.
 #include <freerdp/addin.h>
 #include <freerdp/client/channels.h>
 #include <winpr/cast.h>
 #include <winpr/sysinfo.h>
+#include "stream_policy.h"
 
 #define PROBE_NAME "AuraProbe1"
 enum { PROBE_PING=1, PROBE_PAUSE, PROBE_FRAME, PROBE_RESUME, VIDEO_AVC, VIDEO_STATS, VIDEO_PACE, VIDEO_METER,
@@ -22,7 +23,7 @@ static void cancelProbe(Session* s) {
 static void probeMeter(RdpgfxClientContext* gfx,size_t n) {
     if (!gfx->custom) return;
     Session* s=(Session*)((rdpGdi*)gfx->custom)->context;
-    if (n) { s->gfxBytes+=(UINT32)n; return; }
+    if (n) { s->gfxBytes+=n; return; }
     pthread_mutex_lock(&s->ackLock);
     s->heldCount=0;
     if (s->pacing) cancelProbe(s);
@@ -140,8 +141,11 @@ static UINT probeData(IWTSVirtualChannelCallback* iface,wStream* stream) {
         return CHANNEL_RC_OK;
     }
     if (op==VIDEO_AVC || op==VIDEO_TILES || op==VIDEO_REGION) {
-        submitVideo(s,bytes,size,op!=VIDEO_AVC,op==VIDEO_REGION);
-        if(cb->armed) s->probeHeartbeat=GetTickCount64();
+        // Legacy non-adaptive measurements include a baseline before pacing.
+        if ((cb->armed && s->probeUntil) || (!cb->armed && op==VIDEO_AVC)) {
+            submitVideo(s,bytes,size,op!=VIDEO_AVC,op==VIDEO_REGION);
+            if (cb->armed) s->probeHeartbeat=GetTickCount64();
+        }
         return CHANNEL_RC_OK;
     }
     if (op<PROBE_PING || op>VIDEO_METER ||
@@ -151,16 +155,17 @@ static UINT probeData(IWTSVirtualChannelCallback* iface,wStream* stream) {
     if (op==VIDEO_PACE && !cb->armed && !s->probeCancelled && !s->probeActive && s->ackSent) {
         UINT32 period=0;
         memcpy(&period,bytes+12,4);
-        bool adaptive=(period & 0x80000000u)!=0;
-        period&=0x7fffffffu;
-        if (period<100 || period>10000) return CHANNEL_RC_OK;
+        UINT64 deadline=streamDeadline(now,period);
+        if (!deadline) return CHANNEL_RC_OK;
+        bool adaptive=(period & AURA_ADAPTIVE)!=0;
+        period&=~(AURA_ADAPTIVE | AURA_CONTINUOUS);
         s->adaptive=adaptive;
         s->idleAt=0;
         s->bypass=adaptive;
         cb->armed=TRUE;
         s->probeHeartbeat=now;
         s->ackPeriod=period;
-        s->probeUntil=now+315000;
+        s->probeUntil=deadline;
         SetEvent(s->wake);
     } else if (op==PROBE_PAUSE && !cb->armed && !s->probeCancelled && !s->probeActive) {
         s->ackPeriod=0;
@@ -187,7 +192,10 @@ static UINT probeData(IWTSVirtualChannelCallback* iface,wStream* stream) {
         if (!s->disableCrop) reply[3]|=0x100u;
         else reply[3]|=0x200u;
         pthread_mutex_lock(&s->ackLock);
-        reply[4]=s->gfxBytes;
+        reply[3]|=AURA_CONTINUOUS_CAP; // Also advertises the 64-bit byte counter.
+        UINT64 total=s->gfxBytes;
+        reply[4]=(UINT32)total;
+        reply[6]=(UINT32)(total>>32);
         reply[5]=s->ackSent;
         reply[7]=s->heldCount;
         reply[8]=s->pacing ? (s->adaptive ? (s->bypass ? 6 : 2) : 1) : 0;
@@ -213,7 +221,12 @@ static UINT probeData(IWTSVirtualChannelCallback* iface,wStream* stream) {
 }
 static UINT probeClose(IWTSVirtualChannelCallback* iface) {
     ProbeChannel* cb=(ProbeChannel*)iface;
-    if (cb->armed) cancelProbe(((ProbePlugin*)cb->base.plugin)->session);
+    if (cb->armed) {
+        Session* s=((ProbePlugin*)cb->base.plugin)->session;
+        cancelProbe(s);
+        // A new channel requires an explicit start on the Windows side.
+        s->probeCancelled=false;
+    }
     free(cb);
     return CHANNEL_RC_OK;
 }
@@ -245,8 +258,9 @@ static void tickProbe(Session* s) {
     if (!s->probeEnabled) return;
     rdpContext* ctx=(rdpContext*)s;
     UINT64 now=GetTickCount64();
-    if (!s->window || s->probeCancelled || now>s->probeHeartbeat+2200 || now>=s->probeUntil)
-        s->probeUntil=0;
+    uint_fast64_t deadline=atomic_load(&s->probeUntil);
+    if (deadline && !streamAlive(now,deadline,s->probeHeartbeat,s->window!=NULL,s->probeCancelled))
+        atomic_compare_exchange_strong(&s->probeUntil,&deadline,0);
     BOOL want=s->probeUntil!=0;
     if (s->pacing || (want && s->ackPeriod)) {
         pthread_mutex_lock(&s->ackLock);
@@ -276,11 +290,14 @@ static void tickProbe(Session* s) {
 jint JNI(probe)(JNIEnv* env,jobject self,jlong handle,jbyteArray pixels,jboolean cancel) {
     Session* s=(Session*)(intptr_t)handle;
     if (cancel) {
+        if (!s->probeUntil) return 0;
         s->probeCancelled=true;
         cancelProbe(s);
         return 0;
     }
-    if (!s->probeActive || GetTickCount64()-s->videoLast<1800 || !pixels || (*env)->GetArrayLength(env,pixels)!=sizeof(s->probePixels))
+    if (!s->probeActive || s->probeCancelled) return 0;
+    if (s->pacing || GetTickCount64()-s->videoLast<1800) return -1;
+    if (!pixels || (*env)->GetArrayLength(env,pixels)!=sizeof(s->probePixels))
         return 0;
     pthread_mutex_lock(&s->lock);
     int n=s->probeReceived;

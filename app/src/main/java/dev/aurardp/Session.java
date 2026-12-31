@@ -29,7 +29,7 @@ final class Session implements RemoteInput.Sink {
     private long handle;
     private Surface display;
     private boolean hidden;
-    boolean testDvc;
+    boolean gpuStream;
     volatile StreamView video;
     // Called by the FreeRDP DVC thread. No MediaCodec work on that thread.
     private void videoPacket(byte[] bytes,int width,int height,int key,int sw,int sh,boolean cropped) {
@@ -89,7 +89,7 @@ final class Session implements RemoteInput.Sink {
                 if (!stopped) message = runSession(id, o.host, o.port, o.username, o.domain, password,
                         o.w, o.h, o.video, decoders.hardware(), decoders.software(), o.jis, o.audio,
                         o.profile, o.depth, o.effects, o.scale,
-                        o.cache==null || o.depth!=32 ? "" : o.cache.path(o.host,o.port,o.domain,o.username),testDvc);
+                        o.cache==null || o.depth!=32 ? "" : o.cache.path(o.host,o.port,o.domain,o.username),gpuStream);
             } catch (RuntimeException ex) {
                 message = ex.getClass().getSimpleName();
             } finally {
@@ -165,7 +165,7 @@ final class Session implements RemoteInput.Sink {
     private native long create(String home);
     private native String runSession(long handle, String host, int port, String user, String domain,
             char[] secret, int w, int h, int video, String hardware, String software, boolean jis, boolean audio,
-            int profile, int depth, int effects, int scale, String cachePath,boolean testDvc);
+            int profile, int depth, int effects, int scale, String cachePath,boolean gpuStream);
     private native void input(long handle, int kind, int a, int b, int c);
     private native void surface(long handle, Surface surface);
     private native void stats(long handle, int[] result);

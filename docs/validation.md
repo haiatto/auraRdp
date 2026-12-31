@@ -1,5 +1,33 @@
 # 検証記録
 
+## 0.1.12 の GPU 映像転送（実験機能）
+
+Windows の `Windows\Build.ps1 -Test` で生成画像の NVENC エンコード、静止時の復帰、連続・タイマー両方の判定、旧版の機能判定、4 GiB を超えたときの通信量計算を確認しました。Android の既存の保存設定では初期状態がオフになります。
+
+[受信側の時間判定テスト](../app/src/test/cpp/stream_policy_test.c) は PC 上で時計を 300 ミリ秒刻みで 24 時間分進めます。連続モードの維持、時間指定時の上限、通信途絶、画面非表示、手動停止の判定を確認しました。実接続で 24 時間動作させた結果ではありません。再実行するにはリポジトリのルートで以下を実行します。
+
+```powershell
+.\Windows\Build.ps1 -Test
+$env:ZIG_GLOBAL_CACHE_DIR="$PWD\.deps\stream\zig-cache"
+& .\.deps\stream\zig-x86_64-windows-0.14.1\zig.exe cc -target x86_64-windows-gnu -std=c11 -Wall -Werror -O2 -s app/src/test/cpp/stream_policy_test.c -o build/windows/stream-policy-test.exe
+if ($LASTEXITCODE) { throw 'Compilation failed' }
+& .\build\windows\stream-policy-test.exe
+if ($LASTEXITCODE) { throw "Stream policy check failed at line $LASTEXITCODE" }
+```
+
+### 実機での確認項目（未検証）
+
+1. 両側を更新し、32 bit で「GPU 映像転送（実験機能）」をオンにして設定を保存します。再読込後に接続し、Companion で自動停止を「なし」にして開始します。
+2. 10 分以上、スクロールと静止を繰り返します。2 分と 5 分 15 秒を過ぎても「通信量と映像の詳細」で Companion の復号枚数が動きに応じて増えること、静止部分の文字が鮮明に戻ることを確認します。
+3. 静止中に Aura 下部で停止し、標準表示とキー入力を確認します。同じ接続で Windows から再開し、左下の STOP、通知領域、30 秒の自動停止を順に確認します。
+4. 通信が途絶えた場合とウィンドウサイズ変更時に、標準映像が再開することを確認します。転送は手動で再開します。
+
+## 0.1.11-local の Tailscale 候補
+
+Android XR の実機で保存済み候補がない状態から「PC 候補」を開き、個別経路から取得した 4 件すべてに名前が付き、対象 PC の名前と IP が一覧に出ることを確認しました。Windows 側との連携や Tailscale の API キーは使用していません。自動ログイン、他の端末への接続試験、RDP ポートの探索は行っていません。端末数や経路の集約状況によって結果は変わります。
+
+Android 12 で使用できない経路種別 API を Android 13 以降に限定した後、単体テスト 52 件と Lint、リリースビルドが通りました。テストでは端末自身・DNS サーバー・集約経路の除外、表示名の検査、VPN がない場合の動作、選択時の IP 入力を確認しました。
+
 ## 0.1.11 の公開前チェック
 
 Android の単体テストは 49 件すべて合格し、Lint の指摘はありませんでした。デバッグ版、実機テスト用 APK、署名なしリリース版をビルドし、ADB 試験用の再接続マーカーを読むコードがリリース版に含まれないことを確認しました。デバッグ版とリリース版の両方で、APK 内の MIT ライセンスはリポジトリの [LICENSE](../LICENSE) と一致しました。

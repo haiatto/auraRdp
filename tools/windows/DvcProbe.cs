@@ -31,17 +31,19 @@ public sealed partial class AuraDvcProbe : Form {
     uint serial;
     bool abort;
     int pattern;
-    int trialTimeout=27000;
-    string liveLabel;
-    Bitmap scrollPage;
+    long trialTimeout=27000;
+    string liveLabel=null;
+    Bitmap scrollPage=null;
     string trialCaption="Test pattern only";
     readonly Stopwatch time=Stopwatch.StartNew();
-    static bool Remote() {
+    static int SessionValue(int field) {
         IntPtr buffer; int length;
-        if(!WTSQuerySessionInformation(IntPtr.Zero,Process.GetCurrentProcess().SessionId,16,out buffer,out length)) return false;
-        try { return length>=2 && Marshal.ReadInt16(buffer)==2; }
+        using(var process=Process.GetCurrentProcess())
+            if(!WTSQuerySessionInformation(IntPtr.Zero,process.SessionId,field,out buffer,out length)) return -1;
+        try { return length>=2 ? Marshal.ReadInt16(buffer) : -1; }
         finally { WTSFreeMemory(buffer); }
     }
+    static bool Remote() { return SessionValue(16)==2 && SessionValue(8)==0; }
     AuraDvcProbe(IntPtr handle) {
         channel=handle;
         AutoScaleMode=AutoScaleMode.None;

@@ -55,6 +55,34 @@ public class DesktopTest {
             assertNull(account.getError());
         }
     }
+    @Test public void gpuStreamOptInIsScopedToTheConnectionAnd32Bit() {
+        try (var controller=Robolectric.buildActivity(MainActivity.class).setup()) {
+            View root=controller.get().findViewById(android.R.id.content);
+            var gpu=(CheckBox)find(root,"GPU 映像転送（実験機能）");
+            assertFalse(gpu.isChecked());
+            gpu.performClick();
+            assertTrue(gpu.isChecked());
+            find(root,"192.168.1.10").setText("example.test");
+            assertFalse(gpu.isChecked());
+            gpu.performClick();
+            find(root,"3389").setText("3390");
+            assertFalse(gpu.isChecked());
+            gpu.performClick();
+            find(root,"ユーザー名 または ドメイン\\ユーザー名").setText("user");
+            assertFalse(gpu.isChecked());
+            gpu.performClick();
+            find(root,"Microsoft アカウントで接続").performClick();
+            assertFalse(gpu.isChecked());
+            gpu.performClick();
+            find(root,"回線に合わせる · 32 bit").performClick();
+            var dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+            find(dialog.getWindow().getDecorView(),"16 bit　65,536 色").performClick();
+            dialog.getButton(-1).performClick();
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();
+            assertFalse(gpu.isChecked());
+            assertFalse(gpu.isEnabled());
+        }
+    }
     private static TextView find(View v,String match) {
         if (v instanceof TextView t && (match.contentEquals(t.getText()) || match.equals(t.getHint()))) return t;
         if (v instanceof ViewGroup g) for (int i=0;i<g.getChildCount();i++) {
